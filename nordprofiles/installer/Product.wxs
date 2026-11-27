@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="{26AFC3AC-FB55-4009-BE95-31CFA6C7CF01}"
+           UpgradeCode="{22C634CB-289E-4FB8-9F80-D9265C5E630B}"
+           Name="ZortVPN" Manufacturer="ZortVPN"
+           Version="0.3.0" Language="1033">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of ZortVPN is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPINSTALLLOCATION" Secure="yes" />
+    <Property Id="CLEANUSERDATA" Value="0" Secure="yes" />
+    <Property Id="BUNDLEUI" Value="0" Secure="yes" />
+    <Icon Id="AppIcon.exe" SourceFile="$(var.ProjectDir)\ZortVPN.exe" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.exe" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="NordProfiles">
+          <Component Id="Application" Guid="{AB78BAC6-A74C-478C-A100-1B04159E489D}" Win64="yes">
+            <File Id="ApplicationExe" Source="$(var.ProjectDir)\ZortVPN.exe" KeyPath="yes">
+              <Shortcut Id="ApplicationShortcut" Directory="ProgramMenuFolder"
+                        Name="ZortVPN" Advertise="yes" WorkingDirectory="INSTALLFOLDER" />
+            </File>
+            <RemoveFile Id="LegacyUninstallScript" Name="Uninstall-NordProfiles.ps1" On="install" />
+            <RemoveFile Id="LegacyApplication" Name="NordProfiles.exe" On="install" />
+            <RemoveFile Id="LegacyApplicationShortcut" Name="NordVPN OpenVPN Profilleri.lnk"
+                        Directory="ProgramMenuFolder" On="install" />
+            <RemoveFile Id="LegacyUninstallShortcut" Name="NordVPN OpenVPN Profillerini Kald?r.lnk"
+                        Directory="ProgramMenuFolder" On="install" />
+            <RemoveRegistryKey Id="LegacyUninstallEntry" Root="HKLM"
+                               Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\NordProfiles"
+                               Action="removeOnInstall" />
+          </Component>
+          <Component Id="License" Guid="*" Win64="yes">
+            <File Id="LicenseFile" Source="$(var.LicensePath)" Name="COPYRIGHT.GPL" KeyPath="yes" />
+          </Component>
+          <Component Id="CountryList" Guid="*" Win64="yes">
+            <File Id="CountrySnapshot" Source="$(var.ProjectDir)\countries.json" KeyPath="yes" />
+          </Component>
+          <Directory Id="PROFILEFOLDER" Name="profiles" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <Feature Id="NordProfilesFeature" Title="ZortVPN" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="License" />
+      <ComponentRef Id="CountryList" />
+      <ComponentGroupRef Id="BundledProfiles" />
+    </Feature>
+
+    <Binary Id="UserCleanup" SourceFile="$(var.StageDir)\UserCleanup.exe" />
+    <CustomAction Id="SetInstallLocation" Property="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" />
+    <CustomAction Id="CleanUninstalledUser" BinaryKey="UserCleanup"
+                  ExeCommand="[CLEANUSERDATA] [UILevel] [BUNDLEUI]" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="SetInstallLocation" After="CostFinalize">NOT Installed</Custom>
+      <Custom Action="CleanUninstalledUser" After="InstallFinalize">
+        Installed AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE
+      </Custom>
+    </InstallExecuteSequence>
+
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.StageDir)\License.rtf" />
+  </Product>
+</Wix>
