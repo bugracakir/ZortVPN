@@ -62,6 +62,7 @@ namespace NordProfiles
                 store.SetResult(seed, "Başarılı");
                 Require(new ProfileStore(temp, shipped).GetResult(seed).Status == "Başarılı", "Persistent result");
                 TestRemoval(store, seed, shipped);
+                TestDesktopFeatures(temp, store, local);
                 if (args.Contains("--engine") && File.Exists(Tunnel.EnginePath))
                 {
                     foreach (var p in new[] { seed, local.First(item => item.Protocol == "udp") })
@@ -84,6 +85,46 @@ namespace NordProfiles
                 foreach (string file in Directory.EnumerateFiles(temp, "*", SearchOption.AllDirectories)) File.Delete(file);
                 foreach (string dir in Directory.EnumerateDirectories(temp)) Directory.Delete(dir);
                 Directory.Delete(temp);
+            }
+        }
+
+        private static void TestDesktopFeatures(string temp, ProfileStore store, Profile[] local)
+        {
+            var favorite = local[0];
+            var recent = local[1];
+            var preferences = new Preferences(temp);
+            Require(!preferences.CloseToTray, "Default close exits");
+            preferences.Toggle(favorite);
+            preferences.SetCloseToTray(true);
+            preferences.RememberSuccessful(recent);
+            preferences = new Preferences(temp);
+            Require(preferences.CloseToTray && preferences.IsFavorite(favorite) && preferences.LastSuccessful == recent.Name,
+                "Settings, favorites and last connection survive restart");
+            var ordered = preferences.Order(local, true).ToArray();
+            Require(ordered[0].Name == favorite.Name && ordered[1].Name == recent.Name, "Favorites precede last successful connection");
+            preferences.Toggle(recent);
+            Require(preferences.Order(local, true).First().Name == recent.Name, "Last successful favorite moves to first");
+            preferences.Toggle(recent);
+            Require(!preferences.IsFavorite(recent), "Favorite can be removed");
+
+            store.SetResult(favorite, Result.HttpsWarning);
+            store.SetResult(recent, "Zaman aşımı");
+            var result = store.GetResult(favorite);
+            Require(Result.IsSuccess(result.Status) && !result.NeedsDownloadConfirmation, "HTTPS warning remains a successful tunnel");
+            string zip = Path.Combine(temp, "tested.zip");
+            ProfileExport.Write(zip, new[] { favorite, recent }, store);
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                Require(archive.GetEntry(favorite.Name) != null && archive.GetEntry(recent.Name) == null,
+                    "Export contains only successful tunnels");
+                using (var reader = new StreamReader(archive.GetEntry("verified-profiles.json").Open()))
+                    Require(reader.ReadToEnd().Contains(Result.HttpsWarning), "Export includes tunnel verification evidence");
+            }
+            using (var offline = Brand.Offline.ToBitmap())
+            using (var online = Brand.Online.ToBitmap())
+            {
+                Color white = offline.GetPixel(5, 5), green = online.GetPixel(5, 5);
+                Require(white.R > 220 && green.G > 150 && green.R < 120, "Tray icon colors follow connection state");
             }
         }
 

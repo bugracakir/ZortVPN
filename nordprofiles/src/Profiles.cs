@@ -104,7 +104,13 @@ namespace NordProfiles
         internal async Task<bool> Probe(IPAddress binding, CancellationToken token)
         {
             try { await Get(ProbeUrl, binding, token); return true; }
-            catch (WebException) { return false; }
+            catch (WebException ex)
+            {
+                if (ex.Response != null) ex.Response.Dispose();
+                return false;
+            }
+            catch (IOException) { token.ThrowIfCancellationRequested(); return false; }
+            catch (OperationCanceledException) { token.ThrowIfCancellationRequested(); return false; }
         }
 
         private async Task<string> Get(string url, IPAddress binding, CancellationToken token)
@@ -277,8 +283,10 @@ namespace NordProfiles
             Result original = GetResult(p);
             return original == null ? new Result() : new Result {
                 Status = original.Status, At = original.At, Removed = original.Removed,
-                LastFailure = original.LastFailure ?? (Result.IsFailure(original.Status) ? original.Status : null),
-                LastFailureAt = original.LastFailureAt ?? (Result.IsFailure(original.Status) ? (DateTime?)original.At : null)
+                LastFailure = Result.IsFailure(original.LastFailure) ? original.LastFailure :
+                    (Result.IsFailure(original.Status) ? original.Status : null),
+                LastFailureAt = Result.IsFailure(original.LastFailure) ? original.LastFailureAt :
+                    (Result.IsFailure(original.Status) ? (DateTime?)original.At : null)
             };
         }
 
@@ -466,6 +474,8 @@ namespace NordProfiles
 
     public sealed class Result
     {
+        internal const string Success = "Başarılı";
+        internal const string HttpsWarning = "HTTPS erişilemedi";
         public string Status { get; set; }
         public DateTime At { get; set; }
         public string LastFailure { get; set; }
@@ -474,6 +484,7 @@ namespace NordProfiles
 
         internal bool HasTest { get { return !String.IsNullOrEmpty(Status); } }
         internal bool NeedsDownloadConfirmation { get { return IsFailure(Status) && Status != "Kimlik doğrulama hatası"; } }
-        internal static bool IsFailure(string status) { return !String.IsNullOrEmpty(status) && status != "Başarılı"; }
+        internal static bool IsSuccess(string status) { return status == Success || status == HttpsWarning; }
+        internal static bool IsFailure(string status) { return !String.IsNullOrEmpty(status) && !IsSuccess(status); }
     }
 }

@@ -101,8 +101,17 @@ namespace NordProfiles
         private StreamWriter writer;
         private Task management;
         internal readonly Profile Profile;
-        internal bool Running { get { return !process.HasExited; } }
-        internal IPAddress Address { get; private set; }
+        private volatile bool disposed;
+        internal bool Running
+        {
+            get
+            {
+                try { return !disposed && !process.HasExited; }
+                catch (InvalidOperationException) { return false; }
+            }
+        }
+        private volatile IPAddress address;
+        internal IPAddress Address { get { return address; } }
 
         private Tunnel(Process process, string directory, Profile profile)
         {
@@ -113,12 +122,7 @@ namespace NordProfiles
 
         internal static string EnginePath
         {
-            get
-            {
-                string programFiles = Environment.GetEnvironmentVariable("ProgramW6432") ??
-                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                return Path.Combine(programFiles, "OpenVPN", "bin", "openvpn.exe");
-            }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "OpenVPN", "bin", "openvpn.exe"); }
         }
 
         internal static Tunnel Launch(Profile profile, string testDirectory = null)
@@ -190,8 +194,7 @@ namespace NordProfiles
                 if (await Task.WhenAny(connected.Task, wait).ConfigureAwait(false) == connected.Task)
                 {
                     deadline.Cancel();
-                    Address = await connected.Task.ConfigureAwait(false);
-                    return Address;
+                    return await connected.Task.ConfigureAwait(false);
                 }
                 cancellation.ThrowIfCancellationRequested();
                 throw new TimeoutException("OpenVPN bağlantısı zaman aşımına uğradı.");
@@ -211,6 +214,7 @@ namespace NordProfiles
         {
             task.ContinueWith(finished =>
             {
+                address = null;
                 if (finished.IsFaulted) connected.TrySetException(finished.Exception.GetBaseException());
                 else connected.TrySetException(new IOException("OpenVPN oturumu kapandı."));
             }, TaskScheduler.Default);
@@ -303,7 +307,11 @@ namespace NordProfiles
                     var fields = line.Split(',');
                     IPAddress ip;
                     if (fields.Length > 3 && fields[1] == "CONNECTED" && IPAddress.TryParse(fields[3], out ip))
+                    {
+                        address = ip;
                         connected.TrySetResult(ip);
+                    }
+                    else if (fields.Length > 1) address = null;
                 }
             }
         }
@@ -355,6 +363,9 @@ namespace NordProfiles
         {
             lock (writeLock)
             {
+                if (disposed) return;
+                disposed = true;
+                address = null;
                 writer = null;
                 if (client != null) client.Close();
             }

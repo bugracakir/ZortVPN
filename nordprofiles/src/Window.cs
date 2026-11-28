@@ -16,7 +16,7 @@ namespace NordProfiles
         private readonly TextBox query = new TextBox();
         private readonly Button countryButton = Button("Ülke seç  ▾");
         private readonly Button localFilter = Button("Tüm sonuçlar  ▾");
-        private readonly Button remoteConnect = Button("İndir ve bağlan", true);
+        private readonly Button download = Button("İndir", true);
         private readonly Button localConnect = Button("Bağlan", true);
         private readonly Button removeLocal = Button("Yerelden kaldır");
         private readonly Button disconnect = Button("Bağlantıyı kes");
@@ -24,6 +24,7 @@ namespace NordProfiles
         private readonly Button refreshCountries = Button("Ülkeleri yenile");
         private readonly Button import = Button("OVPN / ZIP içe aktar");
         private readonly Button credentials = Button("Servis bilgileri");
+        private readonly Button settings = Button("Ayarlar");
         private readonly Button test = Button("Yerel profilleri test et");
         private readonly Label remoteHeading = SectionLabel("NordVPN sunucuları");
         private readonly Label localHeading = SectionLabel("Yerel profiller");
@@ -32,12 +33,14 @@ namespace NordProfiles
         private Country country;
         private List<Country> countries;
         private int localFilterIndex;
+        private System.Net.IPAddress renderedConnection;
 
-        internal MainWindow(string dataDirectory = null)
+        internal MainWindow(string dataDirectory = null, bool startInTray = false, System.Threading.EventWaitHandle reveal = null)
         {
             string data = dataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NordProfiles");
             string install = AppDomain.CurrentDomain.BaseDirectory;
             store = new ProfileStore(data, Path.Combine(install, "profiles"));
+            preferences = new Preferences(data);
             Text = "ZortVPN";
             BackColor = Background;
             ForeColor = TextColor;
@@ -67,6 +70,11 @@ namespace NordProfiles
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));
 
             var header = Row();
+            var logo = new PictureBox { Image = Brand.Logo.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom,
+                Size = new Size(35, 35), Margin = new Padding(0, 5, 10, 0) };
+            Disposed += (s, e) => logo.Image.Dispose();
+            Icon = Brand.Logo;
+            header.Controls.Add(logo);
             header.Controls.Add(new Label { Text = "ZortVPN", AutoSize = true,
                 Margin = new Padding(0, 0, 16, 0), Font = new Font("Segoe UI Semibold", 25) });
             banner.ForeColor = Muted;
@@ -86,7 +94,7 @@ namespace NordProfiles
             query.AccessibleName = "Sunucu adı veya adresi";
             query.TextChanged += (s, e) => Render();
             catalogTools.Controls.AddRange(new Control[] { countryButton, fetch, refreshCountries,
-                new Label { Text = "Sunucu ara", AutoSize = true, Margin = new Padding(8, 7, 0, 0) }, query, remoteConnect });
+                new Label { Text = "Sunucu ara", AutoSize = true, Margin = new Padding(8, 7, 0, 0) }, query, download });
             layout.Controls.Add(catalogTools, 0, 2);
             SetupGrid(remoteGrid);
             layout.Controls.Add(remoteGrid, 0, 3);
@@ -101,11 +109,13 @@ namespace NordProfiles
 
             var sessionTools = Row();
             sessionTools.Padding = new Padding(0, 6, 0, 0);
-            sessionTools.Controls.AddRange(new Control[] { disconnect, credentials });
+            sessionTools.Controls.AddRange(new Control[] { disconnect, credentials, settings });
             layout.Controls.Add(sessionTools, 0, 7);
             status.Dock = DockStyle.Fill;
             status.ForeColor = Muted;
             status.Text = "Ülke seçip sunucuları getir veya yerel bir profille bağlan.";
+            status.TextChanged += (s, e) => status.ForeColor =
+                status.Text.EndsWith(Result.HttpsWarning + ".", StringComparison.Ordinal) ? WarningColor : Muted;
             layout.Controls.Add(status, 0, 8);
             frame.Controls.Add(layout, 0, 1);
 
@@ -114,6 +124,14 @@ namespace NordProfiles
             SetupCountryDropdown();
             SetupLocalFilter();
             BindActions();
+            SetupTray(dataDirectory == null);
+            if (startInTray)
+            {
+                ShowInTaskbar = false;
+                Opacity = 0;
+                Shown += (s, e) => { Hide(); Opacity = 1; ShowInTaskbar = true; };
+            }
+            if (reveal != null) check.Tick += (s, e) => { if (reveal.WaitOne(0)) ShowFromTray(); };
             check.Start();
             Disposed += (s, e) => check.Dispose();
             LoadLocal();
@@ -166,18 +184,20 @@ namespace NordProfiles
             });
             import.Click += (s, e) => Import();
             credentials.Click += (s, e) => PromptCredentials();
-            remoteConnect.Click += (s, e) => SelectProfile(Selected(remoteGrid));
-            localConnect.Click += (s, e) => SelectProfile(Selected(localGrid));
+            download.Click += (s, e) => DownloadProfile(Selected(remoteGrid));
+            localConnect.Click += (s, e) => ConnectProfile(Selected(localGrid));
+            settings.Click += (s, e) => ShowSettings();
             removeLocal.Click += (s, e) => RemoveSelected();
-            disconnect.Click += (s, e) =>
-            {
-                if (operation != null) operation.Cancel();
-                else Run(async token => { await Stop(); status.Text = "Bağlantı kesildi."; });
-            };
+            disconnect.Click += (s, e) => Disconnect();
             test.Click += (s, e) => StartTests();
             check.Tick += (s, e) =>
             {
-                if (operation != null || active == null || active.Running) return;
+                UpdateTray();
+                if (active == null || active.Running || operation != null)
+                {
+                    if (!Equals(renderedConnection, ActiveAddress)) Render();
+                    return;
+                }
                 active.Dispose();
                 active = null;
                 status.Text = "OpenVPN bağlantısı kesildi.";
@@ -291,29 +311,34 @@ namespace NordProfiles
             grid.DefaultCellStyle = new DataGridViewCellStyle { BackColor = Surface, ForeColor = TextColor,
                 SelectionBackColor = Accent, SelectionForeColor = Color.White };
             grid.RowTemplate.Height = 28;
+            grid.Columns.Add("Favorite", "☆");
             grid.Columns.Add("Host", "Sunucu");
             grid.Columns.Add("Protocol", "Protokol");
             grid.Columns.Add("Availability", "Profil");
             grid.Columns.Add("Result", "Son sonuç");
             grid.Columns.Add("Date", "Son deneme");
-            grid.Columns[0].FillWeight = 170;
-            grid.Columns[1].FillWeight = 55;
-            grid.Columns[2].FillWeight = 89;
-            grid.Columns[3].FillWeight = 143;
+            grid.Columns["Favorite"].AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            grid.Columns["Favorite"].Width = 42;
+            grid.Columns["Favorite"].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.Columns["Favorite"].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.Columns["Host"].FillWeight = 170;
+            grid.Columns["Protocol"].FillWeight = 55;
+            grid.Columns["Availability"].FillWeight = 89;
+            grid.Columns["Result"].FillWeight = 143;
             foreach (DataGridViewColumn column in grid.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
-            grid.CellClick += (s, e) =>
+            grid.CellMouseClick += (s, e) =>
             {
-                if (e.RowIndex < 0 || active == null || !active.Running) return;
-                var profile = (Profile)grid.Rows[e.RowIndex].Tag;
-                if (profile.Name != active.Profile.Name) SelectProfile(profile);
-            };
-            grid.CellDoubleClick += (s, e) =>
-            {
-                if (e.RowIndex >= 0 && (active == null || !active.Running)) SelectProfile((Profile)grid.Rows[e.RowIndex].Tag);
+                if (e.Button == MouseButtons.Left && e.RowIndex >= 0 && e.ColumnIndex == grid.Columns["Favorite"].Index)
+                    ToggleFavorite((Profile)grid.Rows[e.RowIndex].Tag);
             };
             grid.KeyDown += (s, e) =>
             {
-                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SelectProfile(Selected(grid)); }
+                if (e.KeyCode == Keys.Space && grid.CurrentCell != null &&
+                    grid.CurrentCell.ColumnIndex == grid.Columns["Favorite"].Index)
+                {
+                    e.SuppressKeyPress = true;
+                    ToggleFavorite(Selected(grid));
+                }
             };
             grid.SelectionChanged += (s, e) => UpdateControls();
         }
@@ -333,6 +358,7 @@ namespace NordProfiles
         private void Render()
         {
             if (remoteGrid.Columns.Count == 0 || localGrid.Columns.Count == 0) return;
+            renderedConnection = ActiveAddress;
             string term = query.Text.Trim();
             var results = remoteProfiles.Where(profile => term.Length == 0 ||
                 profile.Host.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
@@ -341,8 +367,8 @@ namespace NordProfiles
                 var byAddress = Profile.Parse(term + "." + protocol + ".ovpn");
                 if (byAddress != null && !results.Any(profile => profile.Name == byAddress.Name)) results.Add(byAddress);
             }
-            RenderGrid(remoteGrid, results, false);
-            RenderGrid(localGrid, localProfiles.Values.OrderBy(p => p.Host).ThenBy(p => p.Protocol), true);
+            RenderGrid(remoteGrid, preferences.Order(results, false), false);
+            RenderGrid(localGrid, preferences.Order(localProfiles.Values, true), true);
             remoteHeading.Text = country == null ? "NordVPN sunucuları" : "NordVPN sunucuları · " + country;
             localHeading.Text = "Yerel profiller · " + localProfiles.Count;
             UpdateControls();
@@ -364,17 +390,29 @@ namespace NordProfiles
                                   (localFilterIndex == 2 && !failed) || (localFilterIndex == 3 && tested))) continue;
                     string fileState = localProfiles.ContainsKey(profile.Name) ? "Yerelde" :
                         result != null && result.Removed ? "Kaldırıldı" : "İndirilebilir";
-                    if (active != null && active.Running && active.Profile.Name == profile.Name) fileState = "Aktif";
-                    int index = grid.Rows.Add(profile.Host, profile.Protocol.ToUpperInvariant(), fileState,
+                    if (local && preferences.LastSuccessful == profile.Name) fileState = "Son başarılı";
+                    if (ActiveAddress != null && active.Profile.Name == profile.Name)
+                        fileState = fileState == "Son başarılı" ? "Aktif · Son başarılı" : "Aktif";
+                    bool favorite = preferences.IsFavorite(profile);
+                    int index = grid.Rows.Add(favorite ? "★" : "☆", profile.Host, profile.Protocol.ToUpperInvariant(), fileState,
                         tested ? result.Status : "Denenmedi", tested ? result.At.ToLocalTime().ToString("g") : "");
                     var row = grid.Rows[index];
                     row.Tag = profile;
-                    string history = result == null ? null : result.LastFailure ?? (failed ? result.Status : null);
+                    var star = row.Cells["Favorite"];
+                    star.ToolTipText = favorite ? "Favoriden çıkar" : "Favoriye ekle";
+                    if (favorite) star.Style.ForeColor = WarningColor;
+                    var outcome = row.Cells["Result"];
+                    string history = result == null ? null : Result.IsFailure(result.LastFailure) ? result.LastFailure : failed ? result.Status : null;
                     if (history != null)
-                        row.Cells[3].ToolTipText = "Son başarısız sonuç: " + history + " · " +
-                            (result.LastFailureAt ?? result.At).ToLocalTime().ToString("g");
-                    if (failed) row.Cells[3].Style.ForeColor = Color.FromArgb(251, 165, 155);
-                    if (selected != null && profile.Name == selected.Name) grid.CurrentCell = row.Cells[0];
+                        outcome.ToolTipText = "Son başarısız sonuç: " + history + " · " +
+                            (history == result.LastFailure ? (result.LastFailureAt ?? result.At) : result.At).ToLocalTime().ToString("g");
+                    if (tested)
+                    {
+                        outcome.Style.ForeColor = failed ? Color.FromArgb(251, 165, 155) :
+                            result.Status == Result.HttpsWarning ? WarningColor : ConnectedColor;
+                        outcome.Style.SelectionForeColor = outcome.Style.ForeColor;
+                    }
+                    if (selected != null && profile.Name == selected.Name) grid.CurrentCell = row.Cells["Host"];
                 }
             }
             finally { grid.ResumeLayout(); }
@@ -387,15 +425,16 @@ namespace NordProfiles
             var local = Selected(localGrid);
             var remote = Selected(remoteGrid);
             localConnect.Enabled = removeLocal.Enabled = !busy && local != null;
-            remoteConnect.Enabled = !busy && remote != null;
-            remoteConnect.Text = remote != null && localProfiles.ContainsKey(remote.Name) ? "Bağlan" : "İndir ve bağlan";
+            download.Enabled = !busy && remote != null && !localProfiles.ContainsKey(remote.Name);
             localConnect.Text = running ? "Sunucuya geç" : "Bağlan";
             disconnect.Enabled = busy || running;
             disconnect.Text = busy ? "İptal et" : "Bağlantıyı kes";
-            countryButton.Enabled = refreshCountries.Enabled = import.Enabled = credentials.Enabled = !busy;
+            countryButton.Enabled = refreshCountries.Enabled = import.Enabled = credentials.Enabled = settings.Enabled = !busy;
             fetch.Enabled = !busy && country != null;
             test.Enabled = !busy && localProfiles.Count > 0;
-            banner.Text = running ? "Aktif · " + active.Profile.Host + " · " + active.Profile.Protocol.ToUpperInvariant() : "Bağlı değil";
+            banner.Text = ActiveAddress != null ? "Aktif · " + active.Profile.Host + " · " + active.Profile.Protocol.ToUpperInvariant() :
+                running ? "Tünel bekleniyor…" : "Bağlı değil";
+            UpdateTray();
         }
     }
 }

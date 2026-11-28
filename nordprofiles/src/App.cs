@@ -10,8 +10,8 @@ using System.Windows.Forms;
 using System.Net;
 using System.Runtime.ExceptionServices;
 
-[assembly: AssemblyVersion("0.3.1.0")]
-[assembly: AssemblyFileVersion("0.3.1.0")]
+[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: AssemblyFileVersion("0.4.0.0")]
 [assembly: AssemblyTitle("ZortVPN")]
 [assembly: AssemblyProduct("ZortVPN")]
 
@@ -27,8 +27,17 @@ namespace NordProfiles
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
+            bool startup = args.Contains("--startup");
+            using (var reveal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ZortVPN.Reveal"))
             using (var instance = new Mutex(true, @"Local\NordProfiles.Windows", out first))
-                if (first) Application.Run(new MainWindow());
+            {
+                if (first)
+                {
+                    using (var window = new MainWindow(startInTray: startup, reveal: reveal))
+                        Application.Run(window);
+                }
+                else if (!startup) reveal.Set();
+            }
         }
     }
 
@@ -135,50 +144,61 @@ namespace NordProfiles
                 try { await work(operation.Token); }
                 catch (OperationCanceledException) { status.Text = "İşlem iptal edildi veya ağ isteği zaman aşımına uğradı."; }
                 catch (Exception ex) { status.Text = ex.Message; }
+                if (disconnectRequested && !exiting)
+                {
+                    try { await Stop(); status.Text = "Bağlantı kesildi."; }
+                    catch (Exception ex) { ShowFromTray(); status.Text = ex.Message; }
+                }
+                disconnectRequested = false;
             }
             operation = null;
             Render();
             if (exiting) await CloseAfterStop();
         }
 
-        private void SelectProfile(Profile profile)
+        private void DownloadProfile(Profile profile)
         {
-            if (profile == null || operation != null || (active != null && active.Running && active.Profile.Name == profile.Name)) return;
-            Profile cached;
-            bool needsDownload = !localProfiles.TryGetValue(profile.Name, out cached);
-            if (!needsDownload) profile = cached;
-            else
+            if (profile == null || operation != null || localProfiles.ContainsKey(profile.Name)) return;
+            var previous = store.GetResult(profile);
+            if (previous != null && previous.NeedsDownloadConfirmation)
             {
-                var previous = store.GetResult(profile);
-                if (previous != null && previous.NeedsDownloadConfirmation)
-                {
-                    using (var confirmation = new ConfirmDialog("Önceki deneme başarısız",
-                        profile.Host + " · " + profile.Protocol.ToUpperInvariant() + "\n" +
-                        previous.Status + " · " + previous.At.ToLocalTime().ToString("g") +
-                        "\nBu profili yeniden indirmek istiyor musun?", "Yine de indir", 190))
-                        if (confirmation.ShowDialog(this) != DialogResult.OK) return;
-                }
+                using (var confirmation = new ConfirmDialog("Önceki deneme başarısız",
+                    profile.Host + " · " + profile.Protocol.ToUpperInvariant() + "\n" +
+                    previous.Status + " · " + previous.At.ToLocalTime().ToString("g") +
+                    "\nBu profili yeniden indirmek istiyor musun?", "Yine de indir", 190))
+                    if (confirmation.ShowDialog(this) != DialogResult.OK) return;
             }
             Run(async token =>
             {
-                if (needsDownload)
+                status.Text = "Profil indiriliyor…";
+                try { store.Save(profile, await network.Download(profile, ActiveAddress, token)); }
+                catch (WebException ex)
                 {
-                    status.Text = "Profil indiriliyor…";
-                    try { store.Save(profile, await network.Download(profile, ActiveAddress, token)); }
-                    catch (WebException ex)
-                    {
-                        using (var response = ex.Response as HttpWebResponse)
-                            if (response != null && response.StatusCode == HttpStatusCode.NotFound)
-                                store.SetResult(profile, "Profil bulunamadı");
-                        throw;
-                    }
-                    localProfiles[profile.Name] = profile;
+                    using (var response = ex.Response as HttpWebResponse)
+                        if (response != null && response.StatusCode == HttpStatusCode.NotFound)
+                            store.SetResult(profile, "Profil bulunamadı");
+                    throw;
                 }
-                token.ThrowIfCancellationRequested();
+                localProfiles[profile.Name] = profile;
+                status.Text = profile.Host + " profili indirildi. Yerel listeden bağlanabilirsin.";
+            });
+        }
+
+        private void ConnectProfile(Profile selected)
+        {
+            Profile profile;
+            if (selected == null || operation != null || !localProfiles.TryGetValue(selected.Name, out profile) ||
+                (ActiveAddress != null && active.Profile.Name == profile.Name)) return;
+            Run(async token =>
+            {
                 var auth = Credentials.Load();
-                if (auth == null && PromptCredentials()) auth = Credentials.Load();
+                if (auth == null)
+                {
+                    ShowFromTray();
+                    if (PromptCredentials()) auth = Credentials.Load();
+                }
                 if (auth == null) return;
-                await Connect(profile, auth, token);
+                if (await Connect(profile, auth, token)) preferences.RememberSuccessful(profile);
             });
         }
 
@@ -211,14 +231,11 @@ namespace NordProfiles
                 active = Tunnel.Launch(profile);
                 IPAddress tunnelIp = await active.WaitConnected(auth, token);
                 status.Text = "Tünel açıldı. HTTPS kontrol ediliyor…";
-                if (!await network.Probe(tunnelIp, token))
-                {
-                    store.SetResult(profile, "HTTPS erişilemedi");
-                    status.Text = "Tünel açık. HTTPS doğrulaması başarısız.";
-                    return false;
-                }
-                store.SetResult(profile, "Başarılı");
-                status.Text = "Bağlı · HTTPS doğrulandı.";
+                UpdateControls();
+                bool https = await network.Probe(tunnelIp, token);
+                if (ActiveAddress == null) throw new IOException("OpenVPN tüneli kontrol sırasında kapandı.");
+                store.SetResult(profile, https ? Result.Success : Result.HttpsWarning);
+                status.Text = https ? "Bağlı · HTTPS doğrulandı." : "Tünel açık · HTTPS erişilemedi.";
                 return true;
             }
             catch (Exception ex) { failure = ex; }
@@ -279,24 +296,29 @@ namespace NordProfiles
 
         private void StartTests()
         {
+            bool export;
             using (var confirmation = new ConfirmDialog("Yerel profilleri test et",
                 "Profiller sırayla denenir. Mevcut bağlantı kesilir ve test sonunda uygulama çevrimdışı kalır.",
-                "Testi başlat", 150))
+                "Testi başlat", 190, "Başarılı profilleri test sonunda ZIP’e kaydet"))
+            {
                 if (confirmation.ShowDialog(this) != DialogResult.OK) return;
+                export = confirmation.OptionChecked;
+            }
             Run(async token =>
             {
                 var auth = Credentials.Load();
                 if (auth == null && PromptCredentials()) auth = Credentials.Load();
                 if (auth == null) return;
                 var local = localProfiles.Values.OrderBy(p => p.Host).ToArray();
-                int successes = 0, attempted = 0;
+                var successful = new System.Collections.Generic.List<Profile>();
+                int attempted = 0;
                 Exception failure = null;
                 try
                 {
                     foreach (var profile in local)
                     {
                         token.ThrowIfCancellationRequested();
-                        if (await Connect(profile, auth, token)) successes++;
+                        if (await Connect(profile, auth, token)) successful.Add(profile);
                         attempted++;
                         Render();
                     }
@@ -304,13 +326,20 @@ namespace NordProfiles
                 catch (Exception ex) { failure = ex; }
                 await Stop();
                 if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
-                status.Text = attempted + " profil test edildi. " + successes + " başarılı.";
+                status.Text = attempted + " profil test edildi. " + successful.Count + " başarılı.";
+                if (export && successful.Count > 0 && !exiting) ExportVerifiedProfiles(successful);
             });
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
+            if (!forceExit && !exiting && e.CloseReason == CloseReason.UserClosing && preferences.CloseToTray)
+            {
+                e.Cancel = true;
+                Hide();
+                return;
+            }
             if (readyToClose || (active == null && operation == null)) return;
             e.Cancel = true;
             if (exiting) return;
@@ -324,7 +353,7 @@ namespace NordProfiles
         private async Task CloseAfterStop()
         {
             try { await Stop(); }
-            catch (Exception ex) { status.Text = ex.Message; exiting = false; return; }
+            catch (Exception ex) { ShowFromTray(); status.Text = ex.Message; exiting = forceExit = false; return; }
             readyToClose = true;
             Close();
         }
@@ -391,9 +420,12 @@ namespace NordProfiles
 
     internal sealed class ConfirmDialog : DarkDialog
     {
-        internal ConfirmDialog(string title, string text, string confirm, int height) : base(title, new Size(470, height))
+        private readonly CheckBox option;
+        internal bool OptionChecked { get { return option != null && option.Checked; } }
+
+        internal ConfirmDialog(string title, string text, string confirm, int height, string optionLabel = null) : base(title, new Size(470, height))
         {
-            var label = new Label { Text = text, Location = new Point(20, 15), Size = new Size(425, height - 80) };
+            var label = new Label { Text = text, Location = new Point(20, 15), Size = new Size(425, optionLabel == null ? height - 80 : 60) };
             var yes = MainWindow.Button(confirm, true);
             yes.Location = new Point(20, height - 61);
             yes.DialogResult = DialogResult.OK;
@@ -401,6 +433,11 @@ namespace NordProfiles
             no.Location = new Point(185, height - 61);
             no.DialogResult = DialogResult.Cancel;
             Controls.AddRange(new Control[] { label, yes, no });
+            if (optionLabel != null)
+            {
+                option = new CheckBox { Text = optionLabel, AutoSize = true, Location = new Point(20, height - 101) };
+                Controls.Add(option);
+            }
             AcceptButton = no;
             CancelButton = no;
         }

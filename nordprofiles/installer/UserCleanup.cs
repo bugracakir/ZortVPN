@@ -12,6 +12,11 @@ namespace NordProfiles
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--startup-tasks")
+            {
+                try { AutoStart.RemoveInstalledTasks(); return 0; }
+                catch { return 1; }
+            }
             using (var identity = WindowsIdentity.GetCurrent())
                 if (identity.IsSystem) return 0;
             bool force = args.Length >= 1 && args[0] == "1";
@@ -53,7 +58,7 @@ namespace NordProfiles
                     file.Delete();
                 if (!profiles.EnumerateFileSystemInfos().Any()) profiles.Delete();
             }
-            var result = new Regex(@"^(results|countries)\.json(\.[a-f0-9]{32}\.tmp)?$",
+            var result = new Regex(@"^(results|countries|preferences)\.json(\.[a-f0-9]{32}\.tmp)?$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             foreach (var file in data.EnumerateFiles().Where(file => result.IsMatch(file.Name)))
                 file.Delete();

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="{2C921745-5EA6-4C54-9BE8-5CBD539CC19F}"
+  <Product Id="{5F30B8D0-2778-475A-A0DD-2C79F87553EA}"
            UpgradeCode="{22C634CB-289E-4FB8-9F80-D9265C5E630B}"
            Name="ZortVPN" Manufacturer="ZortVPN"
-           Version="0.3.1" Language="1033">
+           Version="0.4.0" Language="1033">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
     <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of ZortVPN is already installed." />
@@ -11,8 +11,8 @@
     <Property Id="ARPINSTALLLOCATION" Secure="yes" />
     <Property Id="CLEANUSERDATA" Value="0" Secure="yes" />
     <Property Id="BUNDLEUI" Value="0" Secure="yes" />
-    <Icon Id="AppIcon.exe" SourceFile="$(var.ProjectDir)\ZortVPN.exe" />
-    <Property Id="ARPPRODUCTICON" Value="AppIcon.exe" />
+    <Icon Id="ZortVPN.ico" SourceFile="$(var.ProjectDir)\assets\ZortVPN.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ZortVPN.ico" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
@@ -20,7 +20,7 @@
           <Component Id="Application" Guid="{AB78BAC6-A74C-478C-A100-1B04159E489D}" Win64="yes">
             <File Id="ApplicationExe" Source="$(var.ProjectDir)\ZortVPN.exe" KeyPath="yes">
               <Shortcut Id="ApplicationShortcut" Directory="ProgramMenuFolder"
-                        Name="ZortVPN" Advertise="yes" WorkingDirectory="INSTALLFOLDER" />
+                        Name="ZortVPN" Advertise="yes" WorkingDirectory="INSTALLFOLDER" Icon="ZortVPN.ico" />
             </File>
             <RemoveFile Id="LegacyUninstallScript" Name="Uninstall-NordProfiles.ps1" On="install" />
             <RemoveFile Id="LegacyApplication" Name="NordProfiles.exe" On="install" />
@@ -48,15 +48,20 @@
       <ComponentRef Id="Application" />
       <ComponentRef Id="License" />
       <ComponentRef Id="CountryList" />
-      <ComponentGroupRef Id="BundledProfiles" />
+      <?if $(var.HasProfiles) = 1 ?>
+        <ComponentGroupRef Id="BundledProfiles" />
+      <?endif?>
     </Feature>
 
     <Binary Id="UserCleanup" SourceFile="$(var.StageDir)\UserCleanup.exe" />
     <CustomAction Id="SetInstallLocation" Property="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" />
     <CustomAction Id="CleanUninstalledUser" BinaryKey="UserCleanup"
                   ExeCommand="[CLEANUSERDATA] [UILevel] [BUNDLEUI]" Execute="immediate" Return="ignore" />
+    <CustomAction Id="CleanStartupTasks" BinaryKey="UserCleanup"
+                  ExeCommand="--startup-tasks" Execute="commit" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="SetInstallLocation" After="CostFinalize">NOT Installed</Custom>
+      <Custom Action="CleanStartupTasks" Before="InstallFinalize">Installed AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="CleanUninstalledUser" After="InstallFinalize">
         Installed AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE
       </Custom>
