@@ -10,8 +10,8 @@ using System.Windows.Forms;
 using System.Net;
 using System.Runtime.ExceptionServices;
 
-[assembly: AssemblyVersion("0.4.0.0")]
-[assembly: AssemblyFileVersion("0.4.0.0")]
+[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyFileVersion("0.4.1.0")]
 [assembly: AssemblyTitle("ZortVPN")]
 [assembly: AssemblyProduct("ZortVPN")]
 

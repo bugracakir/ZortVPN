@@ -90,6 +90,10 @@ namespace NordProfiles
 
         private static void TestDesktopFeatures(string temp, ProfileStore store, Profile[] local)
         {
+            var folder = new MissingStartupTask();
+            Require((object)AutoStart.Find(folder, "ZortVPN-Test") == null, "Missing Windows startup task is unchecked");
+            using (var dialog = new SettingsDialog(false, true))
+                Require(!dialog.Startup && dialog.CloseToTray, "Settings open when startup is off");
             var favorite = local[0];
             var recent = local[1];
             var preferences = new Preferences(temp);
@@ -125,6 +129,15 @@ namespace NordProfiles
             {
                 Color white = offline.GetPixel(5, 5), green = online.GetPixel(5, 5);
                 Require(white.R > 220 && green.G > 150 && green.R < 120, "Tray icon colors follow connection state");
+            }
+        }
+
+        public sealed class MissingStartupTask
+        {
+            public object GetTask(string name)
+            {
+                System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(unchecked((int)0x80070002), new IntPtr(-1));
+                return null;
             }
         }
 

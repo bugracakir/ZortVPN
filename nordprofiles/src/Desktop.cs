@@ -112,12 +112,12 @@ namespace NordProfiles
             using (var identity = WindowsIdentity.GetCurrent()) return identity.User.Value;
         }
 
-        private static dynamic Find(dynamic folder, string name)
+        internal static dynamic Find(dynamic folder, string name)
         {
             try { return folder.GetTask(name); }
-            catch (System.Runtime.InteropServices.COMException ex)
+            catch (Exception ex)
             {
-                if (ex.ErrorCode == unchecked((int)0x80070002) || ex.ErrorCode == unchecked((int)0x8004130F)) return null;
+                if (ex.HResult == unchecked((int)0x80070002)) return null;
                 throw;
             }
         }
@@ -303,13 +303,13 @@ namespace NordProfiles
                 bool startup = false;
                 bool available = true;
                 try { startup = AutoStart.IsEnabled(); }
-                catch (System.Runtime.InteropServices.COMException) { available = false; }
-                catch (UnauthorizedAccessException) { available = false; }
+                // Scheduler availability should not prevent editing the window's close behavior.
+                catch (Exception) { available = false; }
                 using (var dialog = new SettingsDialog(startup, preferences.CloseToTray, available))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                    if (available && dialog.Startup != startup) AutoStart.SetEnabled(dialog.Startup);
                     preferences.SetCloseToTray(dialog.CloseToTray);
+                    if (available && dialog.Startup != startup) AutoStart.SetEnabled(dialog.Startup);
                     status.Text = "Ayarlar kaydedildi.";
                 }
             }
