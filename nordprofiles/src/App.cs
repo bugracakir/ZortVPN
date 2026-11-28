@@ -10,8 +10,8 @@ using System.Windows.Forms;
 using System.Net;
 using System.Runtime.ExceptionServices;
 
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.3.1.0")]
+[assembly: AssemblyFileVersion("0.3.1.0")]
 [assembly: AssemblyTitle("ZortVPN")]
 [assembly: AssemblyProduct("ZortVPN")]
 
@@ -161,12 +161,6 @@ namespace NordProfiles
             }
             Run(async token =>
             {
-                var auth = Credentials.Load();
-                if (auth == null)
-                {
-                    if (!PromptCredentials()) return;
-                    auth = Credentials.Load();
-                }
                 if (needsDownload)
                 {
                     status.Text = "Profil indiriliyor…";
@@ -180,6 +174,10 @@ namespace NordProfiles
                     }
                     localProfiles[profile.Name] = profile;
                 }
+                token.ThrowIfCancellationRequested();
+                var auth = Credentials.Load();
+                if (auth == null && PromptCredentials()) auth = Credentials.Load();
+                if (auth == null) return;
                 await Connect(profile, auth, token);
             });
         }

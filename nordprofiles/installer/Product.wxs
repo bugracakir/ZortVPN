@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="{26AFC3AC-FB55-4009-BE95-31CFA6C7CF01}"
+  <Product Id="{2C921745-5EA6-4C54-9BE8-5CBD539CC19F}"
            UpgradeCode="{22C634CB-289E-4FB8-9F80-D9265C5E630B}"
            Name="ZortVPN" Manufacturer="ZortVPN"
-           Version="0.3.0" Language="1033">
+           Version="0.3.1" Language="1033">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
     <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of ZortVPN is already installed." />

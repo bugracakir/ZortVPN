@@ -432,8 +432,17 @@ namespace NordProfiles
                 if (p.Protocol == "tcp" && line.StartsWith("explicit-exit-notify")) continue;
                 output.AppendLine(line);
             }
-            if (!client || !tun || ca != 1 || key != 1 || remote != 1 || proto != 1 || auth != 1)
-                throw new InvalidDataException("Profil zorunlu NordVPN ayarlarını taşımıyor.");
+            var invalidSettings = new[] {
+                client ? null : "client",
+                tun ? null : "dev tun",
+                ca == 1 ? null : "ca",
+                key == 1 ? null : "tls-auth / tls-crypt",
+                remote > 0 ? null : "remote",
+                proto == 1 ? null : "proto",
+                auth == 1 ? null : "auth-user-pass"
+            }.Where(setting => setting != null).ToArray();
+            if (invalidSettings.Length > 0)
+                throw new InvalidDataException("Eksik veya yinelenen NordVPN profil ayarları: " + String.Join(", ", invalidSettings) + ".");
             if (legacyCipher && !dataCiphers)
                 output.AppendLine("data-ciphers AES-256-GCM:AES-128-GCM:AES-256-CBC");
             output.AppendLine("remote-cert-tls server");

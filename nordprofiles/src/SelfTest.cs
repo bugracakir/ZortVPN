@@ -51,6 +51,7 @@ namespace NordProfiles
                 Reject(seed, config.Replace("remote-cert-tls server", "plugin malware.dll"));
                 Reject(seed, config.Replace("MIIF", "AAAA"));
                 Reject(seed, config.Replace("proto tcp", "proto udp"));
+                TestRemoteFallbacks(seed, config);
                 Require(Profile.Parse("DE1565.nordvpn.com.tcp_2.6.ovpn").Name == "de1565.nordvpn.com.tcp.ovpn",
                     "Filename normalization");
                 Require(Profile.Parse("../de1565.nordvpn.com.tcp.ovpn") == null, "Filename traversal");
@@ -84,6 +85,21 @@ namespace NordProfiles
                 foreach (string dir in Directory.EnumerateDirectories(temp)) Directory.Delete(dir);
                 Directory.Delete(temp);
             }
+        }
+
+        private static void TestRemoteFallbacks(Profile profile, string config)
+        {
+            string original = config.Split('\n').First(line => line.StartsWith("remote ", StringComparison.Ordinal)).TrimEnd();
+            string host = original.Split(' ')[1];
+            string first = "remote " + host + " 1231";
+            string second = "remote " + host + " 1232";
+            string multiple = config.Replace(original, first + "\n" + second + "\nremote-random");
+            var endpoints = ProfileStore.Validate(profile, multiple).Split('\n').Select(line => line.TrimEnd())
+                .Where(line => line.StartsWith("remote ", StringComparison.Ordinal)).ToArray();
+            Require(endpoints.SequenceEqual(new[] { first, second }), "Multiple remote endpoints preserve order");
+            Reject(profile, multiple.Replace(second, "remote example.com 1232"));
+            Reject(profile, multiple.Replace(second, "remote " + host + " 65536"));
+            Reject(profile, config.Replace(original, ""));
         }
 
         private static void TestCatalog(ProfileStore store)
