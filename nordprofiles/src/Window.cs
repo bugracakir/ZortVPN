@@ -19,6 +19,7 @@ namespace NordProfiles
         private readonly Button download = Button("İndir", true);
         private readonly Button localConnect = Button("Bağlan", true);
         private readonly Button removeLocal = Button("Yerelden kaldır");
+        private readonly Button exportIos = Button("iOS için dışa aktar");
         private readonly Button disconnect = Button("Bağlantıyı kes");
         private readonly Button fetch = Button("Sunucuları getir", true);
         private readonly Button refreshCountries = Button("Ülkeleri yenile");
@@ -102,7 +103,7 @@ namespace NordProfiles
             localHeading.Margin = new Padding(0, 8, 0, 0);
             layout.Controls.Add(localHeading, 0, 4);
             var localTools = Row();
-            localTools.Controls.AddRange(new Control[] { localConnect, removeLocal, import, test, localFilter });
+            localTools.Controls.AddRange(new Control[] { localConnect, removeLocal, exportIos, import, test, localFilter });
             layout.Controls.Add(localTools, 0, 5);
             SetupGrid(localGrid);
             layout.Controls.Add(localGrid, 0, 6);
@@ -188,6 +189,7 @@ namespace NordProfiles
             localConnect.Click += (s, e) => ConnectProfile(Selected(localGrid));
             settings.Click += (s, e) => ShowSettings();
             removeLocal.Click += (s, e) => RemoveSelected();
+            exportIos.Click += (s, e) => ExportSelectedForIos();
             disconnect.Click += (s, e) => Disconnect();
             test.Click += (s, e) => StartTests();
             check.Tick += (s, e) =>
@@ -424,7 +426,7 @@ namespace NordProfiles
             bool running = active != null && active.Running;
             var local = Selected(localGrid);
             var remote = Selected(remoteGrid);
-            localConnect.Enabled = removeLocal.Enabled = !busy && local != null;
+            localConnect.Enabled = removeLocal.Enabled = exportIos.Enabled = !busy && local != null;
             download.Enabled = !busy && remote != null && !localProfiles.ContainsKey(remote.Name);
             localConnect.Text = running ? "Sunucuya geç" : "Bağlan";
             disconnect.Enabled = busy || running;

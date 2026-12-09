@@ -298,6 +298,13 @@ namespace NordProfiles
             results[key] = value;
         }
 
+        internal bool IsProfileDirectory(string directory)
+        {
+            string fullPath = System.IO.Path.GetFullPath(directory);
+            return new[] { shipped, cache }.Any(path =>
+                fullPath.Equals(System.IO.Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
+        }
+
         internal IEnumerable<Profile> Local()
         {
             var all = new Dictionary<string, Profile>();

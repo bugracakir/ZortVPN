@@ -12,6 +12,38 @@ namespace NordProfiles
 {
     internal static class ProfileExport
     {
+        internal static void WriteForIos(string path, Profile profile, string user, string password)
+        {
+            if (Path.GetFullPath(path).Equals(Path.GetFullPath(profile.Path), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("iOS profilini farklı bir dosyaya kaydedin.");
+            if (!ValidInlineCredential(user) || !ValidInlineCredential(password))
+                throw new InvalidDataException("Servis bilgileri iOS profiline yazılabilecek biçimde değil.");
+
+            string content;
+            using (var input = File.OpenRead(profile.Path)) content = ProfileStore.Read(input);
+            string validated = ProfileStore.Validate(profile, content);
+            var output = new StringBuilder();
+            using (var reader = new StringReader(validated))
+            {
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (line == "ping-timer-rem") continue;
+                    if (line == "auth-user-pass")
+                        output.Append("<auth-user-pass>\n").Append(user).Append('\n')
+                            .Append(password).Append("\n</auth-user-pass>\n");
+                    else output.Append(line).Append('\n');
+                }
+            }
+            ProfileStore.WriteAtomic(path, output.ToString());
+        }
+
+        private static bool ValidInlineCredential(string value)
+        {
+            return !String.IsNullOrWhiteSpace(value) && value == value.Trim() && !value.Any(Char.IsControl) &&
+                value != "</auth-user-pass>";
+        }
+
         internal static void Write(string path, IEnumerable<Profile> profiles, ProfileStore store)
         {
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -54,6 +86,38 @@ namespace NordProfiles
 
     internal sealed partial class MainWindow
     {
+        private void ExportSelectedForIos()
+        {
+            var profile = Selected(localGrid);
+            if (profile == null || operation != null) return;
+
+            using (var confirmation = new ConfirmDialog("iOS için dışa aktar",
+                "Servis kullanıcı adı ve parolası .ovpn dosyasına açık metin olarak yazılır. Dosyayı yalnızca kendi cihazına aktar.",
+                "Devam et", 190))
+            {
+                if (confirmation.ShowDialog(this) != DialogResult.OK) return;
+            }
+
+            try
+            {
+                var auth = Credentials.Load();
+                if (auth == null && PromptCredentials()) auth = Credentials.Load();
+                if (auth == null) return;
+
+                using (var dialog = new SaveFileDialog { Filter = "OpenVPN profili (*.ovpn)|*.ovpn",
+                    FileName = Path.GetFileNameWithoutExtension(profile.Name) + "-ios.ovpn",
+                    DefaultExt = "ovpn", AddExtension = true, RestoreDirectory = true })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    if (store.IsProfileDirectory(Path.GetDirectoryName(dialog.FileName)))
+                        throw new InvalidDataException("iOS profilini ZortVPN profil klasörlerinin dışına kaydedin.");
+                    ProfileExport.WriteForIos(dialog.FileName, profile, auth.User, auth.Password);
+                    status.Text = "iOS profili kaydedildi. Dosyayı OpenVPN Connect’e aktarabilirsin.";
+                }
+            }
+            catch (Exception ex) { status.Text = ex.Message; }
+        }
+
         private void ExportVerifiedProfiles(List<Profile> profiles)
         {
             using (var dialog = new SaveFileDialog { Filter = "ZIP arşivi (*.zip)|*.zip",

@@ -44,6 +44,7 @@ namespace NordProfiles
                     string normalized = ProfileStore.Validate(p, File.ReadAllText(p.Path));
                     Require(normalized == ProfileStore.Validate(p, normalized), "Repeat validation");
                 }
+                TestIosExport(temp, local);
                 var seed = local.First(p => p.Protocol == "tcp");
                 string config = File.ReadAllText(seed.Path);
                 Reject(seed, config + "\nup malware.exe");
@@ -86,6 +87,25 @@ namespace NordProfiles
                 foreach (string dir in Directory.EnumerateDirectories(temp)) Directory.Delete(dir);
                 Directory.Delete(temp);
             }
+        }
+
+        private static void TestIosExport(string temp, Profile[] local)
+        {
+            const string authBlock = "<auth-user-pass>\ntest-user\ntest-password\n</auth-user-pass>\n";
+            string destination = Path.Combine(temp, "test-ios.ovpn");
+            foreach (var profile in local)
+            {
+                string original = File.ReadAllText(profile.Path);
+                ProfileExport.WriteForIos(destination, profile, "test-user", "test-password");
+                string exported = File.ReadAllText(destination);
+                Require(exported.Contains(authBlock), "iOS export embeds the service credentials");
+                var expected = ProfileStore.Validate(profile, original).Replace("\r\n", "\n")
+                    .Split('\n').Where(line => line != "ping-timer-rem");
+                Require(exported.Replace(authBlock, "auth-user-pass\n") == String.Join("\n", expected),
+                    "iOS export removes only ping-timer-rem and replaces auth-user-pass");
+                Require(File.ReadAllText(profile.Path) == original, "iOS export preserves the local profile");
+            }
+            Console.WriteLine("PASS: iOS export for all local profiles with test credentials.");
         }
 
         private static void TestDesktopFeatures(string temp, ProfileStore store, Profile[] local)

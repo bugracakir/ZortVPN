@@ -2,7 +2,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
      xmlns:bal="http://schemas.microsoft.com/wix/BalExtension"
      xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
-  <Bundle Name="ZortVPN" Version="0.4.1.0" Manufacturer="ZortVPN"
+  <Bundle Name="ZortVPN" Version="0.4.2.0" Manufacturer="ZortVPN"
           IconSourceFile="$(var.ProjectDir)\assets\ZortVPN.ico"
           UpgradeCode="{0889A3B8-088C-4861-B538-C09627C196C9}" DisableModify="yes">
     <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.RtfLicense">
